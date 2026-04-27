@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>LangGraph MCP — Test Console</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    background: #0f1117;
+    color: #e2e8f0;
+    height: 100vh;
+    display: grid;
+    grid-template-rows: 48px 1fr;
+    overflow: hidden;
+  }
+
+  /* ── Header ── */
+  header {
+    background: #1a1d27;
+    border-bottom: 1px solid #2d3148;
+    display: flex;
+    align-items: center;
+    padding: 0 20px;
+    gap: 16px;
+  }
+  header h1 { font-size: 15px; font-weight: 600; color: #a5b4fc; }
+  #status-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: #ef4444; flex-shrink: 0;
+    transition: background 0.3s;
+  }
+  #status-dot.connected { background: #22c55e; }
+  #status-label { font-size: 12px; color: #94a3b8; }
+
+  /* ── Main layout ── */
+  main {
+    display: grid;
+    grid-template-columns: 260px 1fr 1fr;
+    overflow: hidden;
+  }
+
+  /* ── Panel shared ── */
+  .panel {
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid #2d3148;
+    overflow: hidden;
+  }
+  .panel:last-child { border-right: none; }
+  .panel-title {
+    padding: 10px 14px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    color: #64748b;
+    background: #161822;
+    border-bottom: 1px solid #2d3148;
+    flex-shrink: 0;
+  }
+
+  /* ── Tool list ── */
+  #tool-list {
+    overflow-y: auto;
+    flex: 1;
+  }
+  .tool-item {
+    padding: 10px 14px;
+    cursor: pointer;
+    border-bottom: 1px solid #1e2130;
+    transition: background 0.15s;
+  }
+  .tool-item:hover { background: #1e2235; }
+  .tool-item.active { background: #252a42; border-left: 3px solid #6366f1; }
+  .tool-name { font-size: 13px; font-weight: 600; color: #c7d2fe; }
+  .tool-desc { font-size: 11px; color: #64748b; margin-top: 3px; line-height: 1.4; }
+  #tool-loading { padding: 16px; color: #64748b; font-size: 13px; text-align: center; }
+
+  /* ── Request panel ── */
+  #request-panel { padding: 14px; flex: 1; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+  #selected-tool-name { font-size: 14px; font-weight: 700; color: #a5b4fc; }
+  #selected-tool-desc { font-size: 12px; color: #64748b; line-height: 1.5; }
+  label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: #94a3b8; }
+  textarea {
+    width: 100%; background: #0d0f1a; color: #e2e8f0;
+    border: 1px solid #2d3148; border-radius: 6px;
+    padding: 10px; font-family: 'Cascadia Code', 'Fira Code', monospace;
+    font-size: 12px; resize: vertical; outline: none;
+    transition: border-color 0.2s;
+  }
+  textarea:focus { border-color: #6366f1; }
+  #args-area { height: 220px; }
+  #send-btn {
+    background: #4f46e5; color: #fff; border: none;
+    border-radius: 6px; padding: 10px 20px;
+    font-size: 13px; font-weight: 600; cursor: pointer;
+    transition: background 0.2s, transform 0.1s;
+    align-self: flex-start;
+  }
+  #send-btn:hover:not(:disabled) { background: #4338ca; }
+  #send-btn:active:not(:disabled) { transform: scale(0.97); }
+  #send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  /* ── Response panel ── */
+  #response-panel { padding: 14px; flex: 1; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+  #response-meta { font-size: 11px; color: #64748b; }
+  #response-area {
+    flex: 1; background: #0d0f1a; border: 1px solid #2d3148;
+    border-radius: 6px; padding: 12px;
+    font-family: 'Cascadia Code', 'Fira Code', monospace; font-size: 12px;
+    overflow-y: auto; white-space: pre; color: #e2e8f0;
+    line-height: 1.6;
+  }
+  #response-area.error { color: #f87171; }
+  #response-area.success { color: #86efac; }
+
+  /* JSON syntax highlight */
+  .j-key    { color: #93c5fd; }
+  .j-str    { color: #86efac; }
+  .j-num    { color: #fde68a; }
+  .j-bool   { color: #f9a8d4; }
+  .j-null   { color: #94a3b8; }
+
+  /* ── SSE log ── */
+  #log-toggle {
+    position: fixed; bottom: 14px; right: 14px;
+    background: #1e2235; border: 1px solid #2d3148;
+    color: #94a3b8; font-size: 12px; border-radius: 6px;
+    padding: 6px 12px; cursor: pointer;
+    transition: background 0.15s;
+  }
+  #log-toggle:hover { background: #252a42; }
+  #sse-log {
+    position: fixed; bottom: 48px; right: 14px;
+    width: 420px; height: 260px;
+    background: #0d0f1a; border: 1px solid #2d3148;
+    border-radius: 8px; padding: 10px;
+    font-family: monospace; font-size: 11px; color: #64748b;
+    overflow-y: auto; white-space: pre-wrap;
+    display: none;
+  }
+  #sse-log.visible { display: block; }
+</style>
+</head>
+<body>
+
+<header>
+  <div id="status-dot"></div>
+  <h1>LangGraph MCP — Test Console</h1>
+  <span id="status-label">Connecting…</span>
+</header>
+
+<main>
+  <!-- ── Tool list ── -->
+  <div class="panel">
+    <div class="panel-title">Tools</div>
+    <div id="tool-list"><div id="tool-loading">Connecting to MCP server…</div></div>
+  </div>
+
+  <!-- ── Request panel ── -->
+  <div class="panel">
+    <div class="panel-title">Request</div>
+    <div id="request-panel">
+      <div>
+        <div id="selected-tool-name">← Select a tool</div>
+        <div id="selected-tool-desc" style="margin-top:6px"></div>
+      </div>
+      <div>
+        <label>Arguments (JSON)</label>
+        <textarea id="args-area" spellcheck="false" placeholder='{\n  "key": "value"\n}'></textarea>
+      </div>
+      <button id="send-btn" disabled>▶ Call Tool</button>
+    </div>
+  </div>
+
+  <!-- ── Response panel ── -->
+  <div class="panel">
+    <div class="panel-title">Response</div>
+    <div id="response-panel">
+      <div id="response-meta">No response yet</div>
+      <div id="response-area">Awaiting tool call…</div>
+    </div>
+  </div>
+</main>
+
+<button id="log-toggle">SSE Log ▲</button>
+<div id="sse-log"></div>
+
+<script>
+// ─────────────────────────────────────────────────────────────────────────────
+// MCP SSE Client
+// ─────────────────────────────────────────────────────────────────────────────
+const SSE_URL     = '/sse';
+const PROTO_VER   = '2024-11-05';
+
+let messageUrl    = null;     // filled on 'endpoint' SSE event
+let requestId     = 0;
+let pendingCalls  = new Map(); // id → {resolve, reject}
+let selectedTool  = null;
+let tools         = [];
+
+const $dot        = document.getElementById('status-dot');
+const $statusLbl  = document.getElementById('status-label');
+const $toolList   = document.getElementById('tool-list');
+const $toolName   = document.getElementById('selected-tool-name');
+const $toolDesc   = document.getElementById('selected-tool-desc');
+const $argsArea   = document.getElementById('args-area');
+const $sendBtn    = document.getElementById('send-btn');
+const $respArea   = document.getElementById('response-area');
+const $respMeta   = document.getElementById('response-meta');
+const $sseLog     = document.getElementById('sse-log');
+const $logToggle  = document.getElementById('log-toggle');
+
+// ── SSE Log ─────────────────────────────────────────────────────────────────
+function logSSE(msg) {
+  const ts = new Date().toLocaleTimeString('en-GB', {hour12:false});
+  $sseLog.textContent += `[${ts}] ${msg}\n`;
+  $sseLog.scrollTop = $sseLog.scrollHeight;
+}
+
+$logToggle.addEventListener('click', () => {
+  $sseLog.classList.toggle('visible');
+  $logToggle.textContent = $sseLog.classList.contains('visible') ? 'SSE Log ▼' : 'SSE Log ▲';
+});
+
+// ── SSE connection ───────────────────────────────────────────────────────────
+function connect() {
+  logSSE('Opening SSE connection…');
+  const es = new EventSource(SSE_URL);
+
+  // The MCP SDK sends a custom 'endpoint' event with the session-specific POST URL
+  es.addEventListener('endpoint', async (ev) => {
+    messageUrl = ev.data.startsWith('http') ? ev.data : location.origin + ev.data;
+    logSSE('endpoint → ' + messageUrl);
+    setStatus(true);
+    await initialize();
+  });
+
+  // All JSON-RPC responses arrive as SSE 'message' events
+  es.addEventListener('message', (ev) => {
+    logSSE('← ' + ev.data);
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.id !== undefined && pendingCalls.has(msg.id)) {
+        const {resolve} = pendingCalls.get(msg.id);
+        pendingCalls.delete(msg.id);
+        resolve(msg);
+      }
+    } catch (_) {}
+  });
+
+  es.onerror = (err) => {
+    setStatus(false);
+    logSSE('SSE error — reconnecting in 3s');
+    es.close();
+    setTimeout(connect, 3000);
+  };
+}
+
+// ── JSON-RPC send ────────────────────────────────────────────────────────────
+function rpc(method, params) {
+  const id = ++requestId;
+  return new Promise((resolve, reject) => {
+    pendingCalls.set(id, {resolve, reject});
+    const body = JSON.stringify({jsonrpc:'2.0', id, method, params: params ?? {}});
+    logSSE('→ ' + body);
+
+    fetch(messageUrl, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body
+    }).catch(err => {
+      pendingCalls.delete(id);
+      reject(err);
+    });
+
+    // 30-second timeout per call
+    setTimeout(() => {
+      if (pendingCalls.has(id)) {
+        pendingCalls.delete(id);
+        reject(new Error('RPC timeout (30 s) for method: ' + method));
+      }
+    }, 30_000);
+  });
+}
+
+// ── MCP handshake ────────────────────────────────────────────────────────────
+async function initialize() {
+  try {
+    await rpc('initialize', {
+      protocolVersion: PROTO_VER,
+      capabilities: {tools: {}},
+      clientInfo: {name: 'mcp-test-ui', version: '1.0.0'}
+    });
+
+    // Required notification after initialize response
+    fetch(messageUrl, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({jsonrpc:'2.0', method:'notifications/initialized', params:{}})
+    });
+
+    await loadTools();
+  } catch (e) {
+    logSSE('Init error: ' + e.message);
+    setStatus(false);
+  }
+}
+
+// ── Load tool list ────────────────────────────────────────────────────────────
+async function loadTools() {
+  try {
+    const resp = await rpc('tools/list', {});
+    tools = resp.result?.tools ?? [];
+    renderToolList(tools);
+  } catch (e) {
+    $toolList.innerHTML = `<div id="tool-loading" style="color:#f87171">Failed to load tools: ${e.message}</div>`;
+  }
+}
+
+// ── Render tool list ──────────────────────────────────────────────────────────
+function renderToolList(toolList) {
+  $toolList.innerHTML = '';
+  if (!toolList.length) {
+    $toolList.innerHTML = '<div id="tool-loading">No tools registered.</div>';
+    return;
+  }
+  toolList.forEach(tool => {
+    const div = document.createElement('div');
+    div.className = 'tool-item';
+    div.innerHTML = `
+      <div class="tool-name">${esc(tool.name)}</div>
+      <div class="tool-desc">${esc(truncate(tool.description, 80))}</div>`;
+    div.addEventListener('click', () => selectTool(tool, div));
+    $toolList.appendChild(div);
+  });
+}
+
+// ── Tool selection ────────────────────────────────────────────────────────────
+function selectTool(tool, el) {
+  document.querySelectorAll('.tool-item').forEach(d => d.classList.remove('active'));
+  el.classList.add('active');
+  selectedTool = tool;
+  $toolName.textContent = tool.name;
+  $toolDesc.textContent = tool.description ?? '';
+  $sendBtn.disabled = false;
+
+  // Pre-fill args textarea with a template from the schema
+  const schema = tool.inputSchema;
+  $argsArea.value = buildTemplate(schema);
+}
+
+// ── Call tool ─────────────────────────────────────────────────────────────────
+$sendBtn.addEventListener('click', async () => {
+  if (!selectedTool) return;
+  let args;
+  try {
+    args = JSON.parse($argsArea.value || '{}');
+  } catch (e) {
+    showResponse({error: 'Invalid JSON: ' + e.message}, true);
+    return;
+  }
+
+  $sendBtn.disabled = true;
+  $respMeta.textContent = `Calling ${selectedTool.name}…`;
+  $respArea.className = '';
+  $respArea.textContent = '…';
+
+  const t0 = Date.now();
+  try {
+    const resp = await rpc('tools/call', {name: selectedTool.name, arguments: args});
+    const ms = Date.now() - t0;
+    $respMeta.textContent = `${selectedTool.name} · ${ms} ms`;
+
+    if (resp.error) {
+      showResponse(resp.error, true);
+    } else {
+      const content = resp.result?.content ?? [];
+      const text = content.map(c => c.text ?? JSON.stringify(c)).join('\n\n');
+      const isErr = resp.result?.isError ?? false;
+      try {
+        const parsed = JSON.parse(text);
+        showResponse(parsed, isErr);
+      } catch {
+        $respArea.textContent = text;
+        $respArea.className = isErr ? 'error' : 'success';
+      }
+    }
+  } catch (e) {
+    $respMeta.textContent = selectedTool.name + ' — error';
+    showResponse({error: e.message}, true);
+  } finally {
+    $sendBtn.disabled = false;
+  }
+});
+
+// ── Response rendering ────────────────────────────────────────────────────────
+function showResponse(obj, isError) {
+  $respArea.className = isError ? 'error' : 'success';
+  $respArea.innerHTML = syntaxHighlight(JSON.stringify(obj, null, 2));
+}
+
+function syntaxHighlight(json) {
+  return json.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g, (match) => {
+      let cls = 'j-num';
+      if (/^"/.test(match)) cls = /:$/.test(match) ? 'j-key' : 'j-str';
+      else if (/true|false/.test(match)) cls = 'j-bool';
+      else if (/null/.test(match)) cls = 'j-null';
+      return `<span class="${cls}">${match}</span>`;
+    });
+}
+
+// ── Schema → args template ────────────────────────────────────────────────────
+function buildTemplate(schema) {
+  if (!schema || typeof schema !== 'object') return '{}';
+  const props = schema.properties || {};
+  const required = schema.required || [];
+  const obj = {};
+  for (const [k, v] of Object.entries(props)) {
+    if (v.type === 'string' && v.enum) obj[k] = v.enum[0];
+    else if (v.type === 'string')  obj[k] = required.includes(k) ? '' : undefined;
+    else if (v.type === 'number')  obj[k] = 0;
+    else if (v.type === 'integer') obj[k] = 0;
+    else if (v.type === 'boolean') obj[k] = true;
+    else if (v.type === 'object')  obj[k] = {};
+    else                           obj[k] = null;
+  }
+  // Drop undefined (optional empty strings)
+  const clean = Object.fromEntries(Object.entries(obj).filter(([,v]) => v !== undefined));
+  return JSON.stringify(clean, null, 2);
+}
+
+// ── Status helpers ────────────────────────────────────────────────────────────
+function setStatus(connected) {
+  $dot.className = connected ? 'connected' : '';
+  $statusLbl.textContent = connected ? 'Connected' : 'Disconnected';
+}
+
+function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function truncate(s, n) { return s && s.length > n ? s.slice(0, n) + '…' : s; }
+
+// ── Boot ──────────────────────────────────────────────────────────────────────
+connect();
+</script>
+</body>
+</html>
